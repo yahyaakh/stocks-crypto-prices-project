@@ -9,6 +9,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import cache_control, cache_page, never_cache
+from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import require_GET
 
 from .providers.Nexchange import get_crypto_table
@@ -17,12 +18,11 @@ from .stocks.stock_prices import (
     get_biggest_etf_stock_prices,
     get_magnificent7_prices,
 )
-from . import symbols, upside
+from . import options, symbols, upside
 from .news import company_news, market_news
 from .stocks.stocks_home_page import get_world_indices_tables
 from .stocks.stocksOverview import (
     get_analyst_ratings,
-    get_recommendation_trend,
     get_stock_history,
     get_stock_overview,
 )
@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 # analyst data changes at most daily.
 PAGE_TTL_S = 5 * 60
 ANALYST_TTL_S = 60 * 60
+OPTIONS_TTL_S = 15 * 60          # Yahoo's option data is delayed ~15 minutes anyway
 # Browsers may reuse a response for at most this long. Without it cache_page would send
 # max-age=TTL, and a browser could keep an empty/failed response for a full hour.
 BROWSER_TTL_S = 60
@@ -76,6 +77,7 @@ ROBOTS_TXT = """User-agent: *
 Disallow: /live/
 Disallow: /stock/
 Disallow: /stocknews/
+Disallow: /options/
 Disallow: /api/
 Disallow: /info/
 Disallow: /target/
@@ -278,15 +280,6 @@ def api_company_news(request, symbol):
         return _json_error("api_company_news", exc)
 
 
-@cached(ANALYST_TTL_S)
-@require_GET
-def api_recommendation_trend(request, symbol):
-    try:
-        return JsonResponse(get_recommendation_trend(symbol))
-    except Exception as exc:
-        return _json_error("api_recommendation_trend", exc)
-
-
 @require_GET
 def api_get_stock_price(request):
     symbol = _symbol(request, default="")
@@ -327,6 +320,45 @@ def stock_overview_api(request, symbol):
         return _json_error("stock_overview_api", exc)
     # An unknown symbol is a 404, not a 200 that the client has to inspect.
     return JsonResponse(sanitize_floats(data), status=404 if "error" in data else 200)
+
+
+@cached(OPTIONS_TTL_S)
+@require_GET
+def options_activity_api(request, symbol):
+    s = symbol.strip().upper()
+    if not _SYMBOL_RE.match(s):
+        return JsonResponse({"error": "Not a symbol"}, status=400)
+    options.start_background()
+    try:
+        return JsonResponse(sanitize_floats(options.activity(s)))
+    except Exception as exc:
+        return _json_error("options_activity_api", exc)
+
+
+@gzip_page              # SPY: 472 kB of JSON, 48 kB gzipped (2026-12-07). Outside the cache, so the
+@cached(OPTIONS_TTL_S)  # cache keeps the plain body and each client gets what it accepts.
+@require_GET
+def options_full_api(request, symbol):
+    """The full options page: every contract traded in the latest session and a summary per expiry."""
+    s = symbol.strip().upper()
+    if not _SYMBOL_RE.match(s):
+        return JsonResponse({"error": "Not a symbol"}, status=400)
+    options.start_background()
+    try:
+        return JsonResponse(sanitize_floats(options.activity(s, full=True)))
+    except Exception as exc:
+        return _json_error("options_full_api", exc)
+
+
+def options_lookup(request, symbol: str = ""):
+    """The Research page's options box: /options/?symbol=duol -> /live/options/DUOL."""
+    raw = (symbol or request.GET.get("symbol") or "").strip()[:60]
+    s = resolve_symbol(raw) if raw else None
+    if s:
+        return redirect(f"/live/options/{s}")
+    if raw and symbols.available():
+        return redirect(reverse("stocks") + "?" + urlencode({"q": raw}))
+    return redirect("stocks")
 
 
 @cached(ANALYST_TTL_S)

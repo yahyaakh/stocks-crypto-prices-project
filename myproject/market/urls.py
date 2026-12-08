@@ -17,6 +17,7 @@ urlpatterns = [
     path("stock/<str:symbol>/", views.stock_lookup, name="stock"),
     path("info/", views.stock_lookup),     # retired page: key statistics now on the overview
     path("target/", views.stock_lookup),   # retired page: price targets now on the overview
+    path("options/", views.options_lookup, name="options_lookup"),   # -> /live/options/<SYMBOL>
     path("stocknews/", views.stock_news, name="stocknews"),
     path("ipo/", views.stocks_ipo, name="stocks_ipo"),
     path("upside/", views.upside_page, name="upside"),
@@ -33,7 +34,7 @@ urlpatterns = [
     path("api/stocks/<str:symbol>/overview/", views.stock_overview_api, name="stock_overview_api"),
     path("api/stocks/<str:symbol>/ratings/", views.analyst_ratings_api, name="analyst_ratings_api"),
     path("api/stocks/<str:symbol>/history/", views.stock_price_history_api, name="stock_history_api"),
+    path("api/stocks/<str:symbol>/options/", views.options_activity_api, name="options_activity_api"),
+    path("api/stocks/<str:symbol>/options/all/", views.options_full_api, name="options_full_api"),
     path("api/stocks/<str:symbol>/news/", views.api_company_news, name="api_company_news"),
-    path("api/stocks/<str:symbol>/recommendation-trend/", views.api_recommendation_trend,
-         name="api_recommendation_trend"),
 ]

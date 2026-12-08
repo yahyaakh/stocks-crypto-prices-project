@@ -48,6 +48,18 @@
             </div>
         </a>
 
+        <div class="tool-card options-tool">
+            <div class="tool-content">
+                <h3>Options Activity</h3>
+                <p>Every option contract a stock traded in the latest session: unusual contracts, volume and open interest by expiry and strike</p>
+                <form action="{% url 'options_lookup' %}" method="get" role="search">
+                    <input type="search" name="symbol" placeholder="Symbol, e.g. DUOL" aria-label="Stock symbol for options activity"
+                           autocomplete="off" spellcheck="false" required data-symbol-suggest>
+                    <button type="submit">Open</button>
+                </form>
+            </div>
+        </div>
+
         <a href="{% url 'stocknews' %}" class="tool-card">
             <div class="tool-content">
                 <h3>Stock News</h3>
@@ -124,6 +136,9 @@
     .tool-content { flex: 1; min-width: 0; }
     .tool-content h3 { margin: 0 0 0.5rem 0; font-size: 1.3rem; font-weight: 600; color: var(--pico-color); }
     .tool-content p { margin: 0; color: var(--pico-muted-color); line-height: 1.5; }
+    .options-tool form { display: flex; gap: .5rem; margin: .75rem 0 0; }
+    .options-tool form input { margin: 0; }
+    .options-tool form button { margin: 0; width: auto; }
 
     .quick-links { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
     .quick-links span { color: var(--pico-muted-color); font-size: .9rem; }

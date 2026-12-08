@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react"
-import { useParams } from "react-router-dom"
+import { Link, useParams } from "react-router-dom"
 
 import {
   Card, Metric, Text, Badge, Grid,
@@ -7,7 +7,10 @@ import {
   TableBody, TableRow, TableCell
 } from "@tremor/react"
 
-import { AreaChart, Area, BarChart, Bar, Legend, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts"
+import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts"
+import {
+  ContractsTable, OptionsSummary, PossiblyNote, VolumeResetWarning, int, sectionTitle, sessionHeading, shortDate, tooltipStyle,
+} from "./optionsShared"
 
 const PERIODS = ["1d", "5d", "1mo", "3mo", "6mo", "1y"]
 const MAX_RATINGS = 20
@@ -31,10 +34,6 @@ const pctVs = (v, base) => isNum(v) && isNum(base) && base !== 0 ? ((v - base) /
 const label = s => s ? String(s).replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()) : "—"
 const ACTION_COLORS = { upgrade: "green", downgrade: "red", initiate: "blue" }
 const TONE_COLORS = { bullish: "#16a34a", neutral: "#94a3b8", bearish: "#dc2626" }
-const TREND_SERIES = [
-  ["strong_buy", "Strong Buy", "#15803d"], ["buy", "Buy", "#4ade80"], ["hold", "Hold", "#f59e0b"],
-  ["sell", "Sell", "#f87171"], ["strong_sell", "Strong Sell", "#b91c1c"],
-]
 // Feed URLs are third-party data: only ever link to http(s), never javascript: or data: URLs.
 const safeHref = u => { try { return ["http:", "https:"].includes(new URL(u).protocol) ? u : undefined } catch { return undefined } }
 const getJson = url => fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => null)
@@ -75,12 +74,69 @@ function ToneChip({ label: tone }) {
   )
 }
 
+// ---- options activity (the full page is StockOptions.jsx) -------------------
+function OptionsActivity({ data, symbol }) {
+  const short = data.short
+  const more = n => n > data.contracts.length ? ` (largest ${data.contracts.length} of ${n})` : ""
+  return (
+    <Card className="mt-4">
+      <div className="flex justify-between items-center flex-wrap gap-2">
+        <Text>Options activity · {sessionHeading(data)}</Text>
+        <Link to={`/options/${encodeURIComponent(symbol)}`} style={{ color: "#60a5fa", fontSize: "14px" }}>
+          All {int(data.totals.contracts_traded)} contracts traded, by expiry →
+        </Link>
+      </div>
+
+      <VolumeResetWarning data={data} />
+      <OptionsSummary totals={data.totals} />
+
+      {data.contracts?.length > 0 && (
+        <>
+          <div className="mt-4" style={sectionTitle}>
+            {data.showing === "unusual"
+              ? `Unusual contracts: traded at least 100 times and more than the open interest at the start of the day${more(data.unusual_count)}`
+              : data.showing === "possibly_unusual"
+                ? `Possibly unusual: traded at least 100 times and more than half the open interest now${more(data.possibly_unusual_count)}`
+                : "Largest contracts by premium (none unusual)"}
+          </div>
+          {data.showing === "possibly_unusual" && <PossiblyNote />}
+          <ContractsTable contracts={data.contracts} session={data.session} oiShown={data.oi_shown} />
+        </>
+      )}
+
+      {short?.daily?.length > 0 && (
+        <>
+          <div className="mt-4" style={sectionTitle}>Short-sale volume, off-exchange (% of shares traded)</div>
+          <ResponsiveContainer width="100%" height={140}>
+            <BarChart data={[...short.daily].reverse()} margin={{ top: 8 }}>
+              <XAxis dataKey="date" tickFormatter={d => shortDate(d, d)} minTickGap={30} />
+              <YAxis domain={[0, 100]} ticks={[0, 50, 100]} tickFormatter={v => v + "%"} width={48} />
+              <Tooltip
+                formatter={(v, n, p) => [`${v}% (${int(p.payload.short)} of ${int(p.payload.total)} shares)`, "Short"]}
+                contentStyle={tooltipStyle}
+                cursor={{ fill: "rgba(148,163,184,0.1)" }}
+              />
+              <Bar dataKey="pct" fill="#a78bfa" />
+            </BarChart>
+          </ResponsiveContainer>
+          {short.interest?.length > 0 && (
+            <Text style={{ fontSize: "12px" }}>
+              Short interest: {short.interest.map(si => `${shortDate(si.date, si.date)} ${int(si.shares)}`).join(" · ")}
+            </Text>
+          )}
+        </>
+      )}
+
+    </Card>
+  )
+}
+
 export default function StockOverview() {
   const { symbol } = useParams()
   const [overview, setOverview] = useState(null)
   const [ratings, setRatings] = useState([])
-  const [trend, setTrend] = useState(null)
   const [news, setNews] = useState(null)
+  const [optionsData, setOptionsData] = useState(null)
   const [history, setHistory] = useState([])
   const [period, setPeriod] = useState("1y")
   const [loading, setLoading] = useState(true)
@@ -89,11 +145,11 @@ export default function StockOverview() {
   // Secondary panels load on their own, so a slow news feed never delays the main page.
   useEffect(() => {
     let cancelled = false
-    setTrend(null)
     setNews(null)
+    setOptionsData(null)
     const s = encodeURIComponent(symbol)
-    getJson(`/api/stocks/${s}/recommendation-trend/`).then(d => { if (!cancelled) setTrend(d) })
     getJson(`/api/stocks/${s}/news/`).then(d => { if (!cancelled) setNews(d) })
+    getJson(`/api/stocks/${s}/options/`).then(d => { if (!cancelled) setOptionsData(d) })
     return () => { cancelled = true }
   }, [symbol])
 
@@ -279,29 +335,6 @@ export default function StockOverview() {
         </div>
       </Card>
 
-      {trend?.months?.length > 0 && (
-        <Card className="mt-4">
-          <Text>Analyst recommendations by month (source: {trend.source === "finnhub" ? "Finnhub" : "Yahoo Finance"})</Text>
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={trend.months} margin={{ top: 12 }}>
-              <XAxis dataKey="period" />
-              <YAxis allowDecimals={false} />
-              <Tooltip
-                contentStyle={{ backgroundColor: "#1f2937", border: "1px solid #374151", borderRadius: "8px", color: "white" }}
-                cursor={{ fill: "rgba(148,163,184,0.1)" }}
-              />
-              <Legend />
-              {TREND_SERIES.map(([key, name, color]) => (
-                <Bar key={key} dataKey={key} name={name} stackId="r" fill={color} />
-              ))}
-            </BarChart>
-          </ResponsiveContainer>
-          <Text className="mt-2" style={{ fontSize: "12px" }}>
-            Analyst panels differ between providers, so these counts can differ from the consensus card above.
-          </Text>
-        </Card>
-      )}
-
       {news?.tone?.total > 0 && (
         <Card className="mt-4">
           <div className="flex justify-between items-center">
@@ -401,6 +434,8 @@ export default function StockOverview() {
           </Text>
         )}
       </Card>
+
+      {optionsData?.available && <OptionsActivity data={optionsData} symbol={symbol} />}
 
       {o.summary && (
         <Card className="mt-4">

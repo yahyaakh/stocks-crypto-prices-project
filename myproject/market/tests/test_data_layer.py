@@ -184,31 +184,6 @@ def test_crypto_schema_change_returns_empty(monkeypatch):
     assert Nexchange.get_crypto_table() == []
 
 
-# ---------- analyst recommendation trend ----------
-
-def test_trend_from_finnhub_oldest_first(settings, monkeypatch):
-    settings.FINNHUB_API_KEY = "k"
-    raw = [{"period": "2026-11-01", "strongBuy": 10, "buy": 12, "hold": 2, "sell": 0, "strongSell": 0},
-           {"period": "2026-10-01", "strongBuy": 9, "buy": 12, "hold": 2, "sell": 1, "strongSell": 0}]
-    import finnhub
-    monkeypatch.setattr(finnhub, "Client", lambda api_key: mock.Mock(recommendation_trends=lambda s: raw))
-    out = stocksOverview.get_recommendation_trend("pony")
-    assert out["source"] == "finnhub"
-    assert [m["period"] for m in out["months"]] == ["2026-10", "2026-11"]
-    assert out["months"][0] == {"period": "2026-10", "strong_buy": 9, "buy": 12, "hold": 2, "sell": 1, "strong_sell": 0}
-
-
-def test_trend_falls_back_to_yahoo_relative_months(settings, monkeypatch):
-    settings.FINNHUB_API_KEY = ""
-    df = pd.DataFrame({"period": ["0m", "-1m", "-2m"], "strongBuy": [4, 3, 3], "buy": [13, 13, 14],
-                       "hold": [1, 1, 1], "sell": [0, 0, 0], "strongSell": [0, 0, 0]})
-    monkeypatch.setattr(stocksOverview.yf, "Ticker", lambda s: mock.Mock(recommendations=df))
-    out = stocksOverview.get_recommendation_trend("PONY", today=date(2026, 1, 15))
-    assert out["source"] == "yahoo"
-    assert [m["period"] for m in out["months"]] == ["2025-11", "2025-12", "2026-01"]  # crosses the year boundary
-    assert out["months"][-1]["strong_buy"] == 4
-
-
 def test_overview_includes_key_statistics_and_profile(monkeypatch):
     info = {"currentPrice": 100.0, "longName": "Acme", "marketCap": 3.5e12, "trailingPE": 30.1, "forwardPE": 25.0,
             "trailingEps": 3.3, "beta": 1.1, "dividendYield": 0.44, "averageDailyVolume3Month": 5_000_000,

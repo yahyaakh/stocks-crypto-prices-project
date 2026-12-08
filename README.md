@@ -102,12 +102,55 @@ Read these honestly:
   first build is saved as `targets-YYYY-MM-DD.json`. Those files survive deploys only if `UPSIDE_DATA_DIR`
   points to a mounted volume; on the hosted app they don't yet.
 
+### Options activity
+
+| | result |
+|---|---|
+| one stock's full option chain, 6 expiries downloaded in parallel | SPY 33 expiries / 10,310 contracts: **1.45 s** (5.0 s one at a time); DUOL 11 / 722: 0.42 s |
+| whole card (Yahoo chain + OCC + FINRA in parallel) | DUOL **1.93 s**, SPY 2.01 s, KO 1.82 s (one run each, same process); SPY 3.71 s as the first call in a fresh process (includes importing yfinance) |
+| full options page data (`/api/stocks/<sym>/options/all/`) | DUOL 1.99 s, 274 contracts, 88 kB (7 kB gzipped); SPY 2.65 s, 1,500 largest of 5,723 contracts, 472 kB (**48 kB gzipped**, which the endpoint sends) |
+| Yahoo vs Massive (Polygon), DUOL contracts traded on 2026-12-04 | volume and last price equal on **15 of 15** |
+| Yahoo vs OCC open interest, every contract with open interest | DUOL 653 / 667, SPY 9,581 / 9,595, KO 804 / 811 equal |
+
+Card timing: `cd myproject && DEBUG=True FINRA_SHORT_DATA=1 python manage.py shell -c "import time; from market
+import options; t=time.perf_counter(); options.activity('SPY'); print(time.perf_counter()-t)"` (laptop above,
+home internet, 2026-12-07 around 12:30 UTC, before the open, uncommitted working tree). The chain timings and
+the Massive and OCC comparisons came from scratch scripts that are not in the repo.
+
+Read these honestly:
+- The DUOL mismatches with OCC are all deep in-the-money puts that hadn't traded for months: OCC shows 0
+  (probably exercised early), Yahoo still shows the old open interest.
+- Yahoo shows open interest from the start of a session until the next business morning (~06:30 ET), shows
+  zeros for a short while, then the new figure (seen 2026-12-07). Before the open its implied volatility is a
+  placeholder (0.125, 0.03125), so IV is only shown when a contract has a live bid and ask.
+- "Opened or closed?" needs the open interest before and after the same session. Before Yahoo's morning
+  update, the after-figure comes from OCC once OCC has published it (detected by OCC differing from Yahoo on
+  the busy contracts and agreeing on the untouched ones). After the update, it needs a start-of-session
+  snapshot saved earlier: a background thread saves one each session for every stock whose card was
+  opened in the last 7 days (at most 200), and opening a card saves one too. The OCC detection path and the
+  snapshot thread are covered by tests with made-up data; neither has been seen working on a live night yet.
+- **I first missed this:** between Yahoo's morning update and the open (06:30–09:30 ET), the card compared
+  the last session's volume with open interest that already included that session's trades. On 2026-12-07
+  it flagged one DUOL contract while the 21 May $130 put (1,157 traded, 1,164 open afterwards, so as few
+  as 7 open before) was clearly unusual. Now, without a snapshot, the card shows "possibly unusual"
+  contracts instead (at least 100 traded and more than half the open interest after the session, i.e. the
+  session may have started with fewer open than traded) and says so.
+- "Unusual" here is a simple rule (at least 100 contracts and more than the open interest at the start of
+  the session). It is not a tested signal.
+- **Yahoo's volumes break before the open for busy names.** On 2026-12-07 at 09:16 ET Yahoo was already quoting
+  the new day's SPY, QQQ and AAPL options (SPY: 109 of 151 puts in one expiry), and the volumes it showed no
+  longer matched Friday while the last-trade dates still said Friday. SPY's 7 Dec $730 put showed 65 against
+  the 55,614 Massive reports for 4 Dec, and the chain's Friday total fell from 4.09M to 1.10M contracts.
+  DUOL, not yet quoted, was unaffected. The card and the page now show a warning in that window (a weekday
+  before 09:30 ET with live quotes on the last session's contracts); the figures themselves stay wrong
+  until the open. When exactly Yahoo starts quoting has not been measured.
+
 ### Tests
 
 - Engine: 24/24 test cases, including a differential test that runs 200,000 random operations against
   a slow, obviously correct reference book and stops at the first divergence. CI also runs them under
   AddressSanitizer + UndefinedBehaviorSanitizer.
-- Dashboard: 137 pytest tests (`pytest`, 3.1–4.2 s over three runs on the laptop above). Providers are mocked, so they run in
+- Dashboard: 171 pytest tests (`pytest`, 3.4 s over three runs on the laptop above, 2026-12-08). Providers are mocked, so they run in
   CI without API keys; they also all pass with every HTTP(S) request forced through a dead proxy.
 
 ---
@@ -138,7 +181,8 @@ Design notes and the reasoning behind each choice: [`engine/docs/ENGINE_GUIDE.md
 | Home: world indices, top 100 crypto, market news with tone summary | `/` | yfinance, CoinGecko, Finnhub + Yahoo |
 | Research hub: stock lookup, links to the lists below | `/stocks/` | – |
 | Magnificent 7, ETFs | `/mag7/`, `/etfs/` | yfinance |
-| Stock overview (React), the one page per stock: price chart, key statistics, analyst consensus, 12-month target range, rating changes with each firm's price-target move, monthly recommendation trend, headline tone, company profile | `/live/stock/MSFT` | yfinance, Finnhub |
+| Stock overview (React), the one page per stock: price chart, key statistics, analyst consensus, 12-month target range, rating changes with each firm's price-target move, headline tone, options activity (latest session, unusual contracts, whether trading opened or closed positions, off-exchange short volume and short interest), company profile | `/live/stock/MSFT` | yfinance, Finnhub, OCC, FINRA |
+| Options page (React): every contract traded in the latest session (up to 1,500) with filters for type, expiry, volume and unusual only and a summary per expiry. Linked from the overview card and the Research page | `/live/options/DUOL` | yfinance, OCC |
 | Stock news: up to 60 articles plus the company's own 8-K filings, bullish/neutral/bearish filters, 7-day tone | `/stocknews/?symbol=MSFT` | Finnhub + Yahoo, SEC EDGAR |
 | IPO calendar | `/ipo/` | Finnhub |
 | Analyst upside: the 2,000 largest US-listed stocks ranked by the gap to the consensus price target (or the most downside), top 10–100, filters for analyst count and market cap, the low–high target range, and how many firms updated their target in the last 90 days | `/upside/` | yfinance |
@@ -152,7 +196,7 @@ mean" list instead of an empty page; indices, currencies, crypto pairs and forei
 `EURUSD=X`, `BTC-USD`, `7203.T`) go straight through to Yahoo.
 
 JSON API under `/api/` (indices, crypto, news, the upside list, and per-symbol overview, ratings, history,
-news, recommendation trend). See [`myproject/market/urls.py`](myproject/market/urls.py).
+news, options activity, all traded contracts). See [`myproject/market/urls.py`](myproject/market/urls.py).
 
 How it works:
 - **News** from Finnhub and Yahoo is merged into one list, de-duplicated by normalised headline
@@ -162,9 +206,7 @@ How it works:
 - **SEC filings:** a company's Form 8-K filings (earnings releases, executive changes, deals) from SEC
   EDGAR appear in its news labelled "SEC 8-K". They are the company's own disclosures, so they are not
   scored for tone and don't count in the tone summary.
-- **One source per number:** the overview, price targets and rating changes come from yfinance. The
-  monthly recommendation trend comes from Finnhub, falling back to Yahoo. Finnhub and Yahoo use different
-  broker panels and report different analyst counts, so the page labels the source.
+- **One source per number:** the overview, price targets and rating changes come from yfinance.
 - **Analyst upside:** Yahoo has no bulk endpoint for price targets: its screener and batch quote return
   the rating but not the target (checked 2026-11-24). So a background thread builds the list: the
   screener gives the 2,000 largest US-listed common stocks (ETFs, OTC and preferreds dropped via the
@@ -172,6 +214,13 @@ How it works:
   4 in parallel. Targets are rebuilt daily, prices every 15 minutes from the screener. The result is a
   JSON file that every gunicorn worker reads; a lock file lets only one process fetch. The page itself
   only sorts saved data. See *Analyst upside list* under Measured results for timings and limits.
+- **Options activity:** every expiry of the Yahoo option chain, keeping only contracts whose last trade
+  fell in the latest session (Yahoo's `volume` is the volume of a contract's last trading day). A contract
+  is unusual when it trades at least 100 times and more than its open interest. Open interest only moves
+  when both sides open (+1) or both close (−1), so its change over the session, against the volume, shows
+  whether the trading was mostly new positions or closing ones. OCC's open interest is used for that check
+  and not shown, because OCC licenses redistribution of its data separately. FINRA short data is off
+  unless `FINRA_SHORT_DATA=1` or a FINRA API credential is set, since FINRA's API terms ask users to sign in.
 - **Caching:** server-side per-view cache, browser `max-age=60`.
 - **Concurrency fix:** yfinance keeps SQLite caches in one shared directory, which made concurrent
   gunicorn workers fail with `database is locked`; each worker process now gets its own cache directory.
@@ -242,13 +291,17 @@ All configuration comes from environment variables; see [`.env.example`](.env.ex
 |---|---|
 | `SECRET_KEY` | Django secret, required when `DEBUG=False` |
 | `DEBUG`, `ALLOWED_HOSTS`, `LOG_LEVEL` | Usual Django settings |
-| `FINNHUB_API_KEY` | News, IPO calendar, recommendation trends (free tier). Without it those parts are empty |
+| `FINNHUB_API_KEY` | News and IPO calendar (free tier). Without it those parts are empty |
 | `SEC_USER_AGENT` | Your name and contact email (`Jane Doe jane@example.com`), required by SEC's fair-access policy. Without it 8-K filings are left out of company news |
 | `GOATCOUNTER_CODE` | Optional. The site code from `https://<code>.goatcounter.com` turns on visitor counts: no cookies, no personal data, described on `/privacy/`. Empty = off |
 | `SENTIMENT_MODEL` | `lexicon` (default) or `finbert` |
 | `CACHE_WARMUP` | `1` pre-fills the cache after startup (and starts the upside build) |
 | `UPSIDE_DATA_DIR` | Where the upside snapshots are saved (default: the temp folder). Mount a volume here to keep the daily history across deploys |
 | `UPSIDE_BACKGROUND` | `0` turns off the upside refresh thread (tests do this) |
+| `OPTIONS_DATA_DIR` | Where start-of-session open interest is saved for the options card (default: the temp folder) |
+| `OPTIONS_BACKGROUND` | `0` turns off the thread that saves it each session for recently opened stocks (tests do this) |
+| `FINRA_CLIENT_ID`, `FINRA_CLIENT_SECRET` | Optional FINRA API credential (a free "Public" one exists); turns on short-sale data. The token request is tested with a mock only |
+| `FINRA_SHORT_DATA` | `1` calls FINRA's public API without a credential (local use). Default `0` |
 
 ### Deployment
 
@@ -274,9 +327,9 @@ Before deploying, the image was run locally with the same limits (`--cpus 0.25 -
 ```
 engine/            C++ order book: include/, src/, tests/, tools/lobster_replay.cpp, docs/
 myproject/         Django project
-  market/          app: views, urls, news.py, upside.py, sentiment/, stocks/, providers/, templates/, tests/
+  market/          app: views, urls, news.py, upside.py, options.py, sentiment/, stocks/, providers/, templates/, tests/
   static/          built React bundle
-ReactFolder/       React source (stock overview, watchlist)
+ReactFolder/       React source (stock overview, options page, watchlist)
 scripts/           data downloads (SHA-256 pinned) and the sentiment evaluation
 docs/              SENTIMENT_EVAL.md
 .github/workflows/ CI: engine tests + sanitizers + LOBSTER replay, pytest, container health check
@@ -288,7 +341,8 @@ docs/              SENTIMENT_EVAL.md
 - Loughran-McDonald Master Dictionary (via the `pysentiment2` package's 2014 word lists).
 - Financial PhraseBank (Malo et al., 2014); Twitter Financial News Sentiment (zeroshot, MIT).
 - FinBERT: ProsusAI/finbert.
-- Market data from Yahoo Finance (via yfinance), Finnhub and CoinGecko; filings from SEC EDGAR; the
+- Market data from Yahoo Finance (via yfinance), Finnhub and CoinGecko; open interest checks from OCC
+  (marketdata.theocc.com); short-sale volume and short interest from FINRA (api.finra.org); filings from SEC EDGAR; the
   symbol list from Nasdaq Trader's symbol directory. The 8-K and symbol-directory ideas came from
   [day-trader-skill](https://github.com/Jakeschincariol/day-trader-skill) (MIT).
   For personal and educational use; nothing here is investment advice.

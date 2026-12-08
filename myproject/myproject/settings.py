@@ -46,6 +46,15 @@ if GOATCOUNTER_CODE and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,49}", GOATCOUNTER
 # across deploys; the container's own disk is replaced on every deploy.
 UPSIDE_DATA_DIR = os.environ.get("UPSIDE_DATA_DIR", "").strip()
 UPSIDE_BACKGROUND = os.environ.get("UPSIDE_BACKGROUND", "1") != "0"
+# Options activity: start-of-session open interest is saved here (default: a temp folder).
+OPTIONS_DATA_DIR = os.environ.get("OPTIONS_DATA_DIR", "").strip()
+# A thread saves that open interest each session for stocks whose card was opened in the last week.
+OPTIONS_BACKGROUND = os.environ.get("OPTIONS_BACKGROUND", "1") != "0"
+# FINRA short-sale data. FINRA's API terms ask users to sign in with an API credential (a free
+# "Public" one exists); set it here, or FINRA_SHORT_DATA=1 to call the API without one.
+FINRA_CLIENT_ID = os.environ.get("FINRA_CLIENT_ID", "").strip()
+FINRA_CLIENT_SECRET = os.environ.get("FINRA_CLIENT_SECRET", "").strip()
+FINRA_SHORT_DATA = os.environ.get("FINRA_SHORT_DATA", "0") == "1"
 
 # News-tone model: "lexicon" (default, tiny) or "finbert" (needs requirements-finbert.txt; +2.3 GB image).
 SENTIMENT_MODEL = os.environ.get("SENTIMENT_MODEL", "lexicon")

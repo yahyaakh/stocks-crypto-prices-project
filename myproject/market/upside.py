@@ -253,9 +253,10 @@ def _age_s(stamp: str | None, now: datetime) -> float:
 
 
 @contextmanager
-def _job_lock():
-    """True for the one process allowed to fetch right now, False for everyone else."""
-    path = data_dir() / "job.lock"
+def job_lock(path: Path | None = None):
+    """True for the one process allowed to fetch right now, False for everyone else.
+    Also used by options.py for its own job, with its own lock file."""
+    path = path or data_dir() / "job.lock"
     for _ in (1, 2):
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -283,7 +284,7 @@ def _job_lock():
 def run_due_work(now: datetime | None = None) -> str:
     """Rebuild the targets if they are a day old, else refresh prices if they are 15 minutes old."""
     now = now or datetime.now(timezone.utc)
-    with _job_lock() as mine:
+    with job_lock() as mine:
         if not mine:
             return "busy"
         snap = load()

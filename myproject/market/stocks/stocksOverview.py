@@ -1,12 +1,10 @@
-"""Single-stock data: overview, analyst ratings and price history from yfinance; the monthly
-recommendation trend from Finnhub, with Yahoo as fallback."""
+"""Single-stock data: overview, analyst ratings and price history from yfinance."""
 
 import logging
 from datetime import date, timedelta
 
 import pandas as pd
 import yfinance as yf
-from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
@@ -145,53 +143,3 @@ def get_stock_history(symbol: str, period: str = "1y") -> list[dict]:
         {"date": pd.Timestamp(ts).strftime(fmt), "price": round(float(row["Close"]), 2)}
         for ts, row in hist.iterrows()
     ]
-
-
-# ---------- analyst recommendation trend ----------
-
-TREND_FIELDS = (("strongBuy", "strong_buy"), ("buy", "buy"), ("hold", "hold"), ("sell", "sell"), ("strongSell", "strong_sell"))
-
-
-def get_recommendation_trend(symbol: str, today: date | None = None) -> dict:
-    """Monthly analyst rating counts, oldest month first. Finnhub (free tier) first, Yahoo as fallback.
-    The two disagree on analyst counts (different broker panels), so the source is returned too."""
-    symbol = symbol.upper()
-    rows = _finnhub_trend(symbol) or _yahoo_trend(symbol, today or date.today())
-    source = rows[0].pop("_source") if rows else None
-    for r in rows:
-        r.pop("_source", None)
-    return {"symbol": symbol, "source": source, "months": rows}
-
-
-def _finnhub_trend(symbol: str) -> list[dict]:
-    if not settings.FINNHUB_API_KEY:
-        return []
-    try:
-        import finnhub
-        raw = finnhub.Client(api_key=settings.FINNHUB_API_KEY).recommendation_trends(symbol) or []
-    except Exception as exc:  # finnhub raises its own exception types plus requests errors
-        logger.warning("finnhub recommendation_trends failed symbol=%s err=%s", symbol, exc)
-        return []
-    rows = [{"period": r["period"][:7], **{ours: int(r.get(theirs) or 0) for theirs, ours in TREND_FIELDS},
-             "_source": "finnhub"} for r in raw if r.get("period")]
-    return sorted(rows, key=lambda r: r["period"])
-
-
-def _yahoo_trend(symbol: str, today: date) -> list[dict]:
-    try:
-        df = yf.Ticker(symbol).recommendations
-    except Exception as exc:
-        logger.warning("yfinance recommendations failed symbol=%s err=%s", symbol, exc)
-        return []
-    if df is None or df.empty:
-        return []
-    rows = []
-    for _, r in df.iterrows():
-        try:
-            back = -int(str(r["period"]).rstrip("m"))  # "0m", "-1m", ... months before the current one
-        except ValueError:
-            continue
-        y, m = divmod(today.year * 12 + today.month - 1 - back, 12)
-        rows.append({"period": f"{y:04d}-{m + 1:02d}", **{ours: int(r.get(theirs) or 0) for theirs, ours in TREND_FIELDS},
-                     "_source": "yahoo"})
-    return sorted(rows, key=lambda r: r["period"])

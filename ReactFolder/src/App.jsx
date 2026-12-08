@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react"
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom"
 import Watchlist from "./pages/Watchlist"
 import StockOverview from "./pages/StockOverview"
+import StockOptions from "./pages/StockOptions"
 
 // GoatCounter (loaded by base.html when analytics is on) counts the page the browser loaded. Moving
 // between the watchlist and an overview happens inside React without a page load, so count those here.
@@ -23,6 +24,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Watchlist />} />
         <Route path="/stock/:symbol" element={<StockOverview />} />
+        <Route path="/options/:symbol" element={<StockOptions />} />
       </Routes>
     </BrowserRouter>
   )

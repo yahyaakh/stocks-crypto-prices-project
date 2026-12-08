@@ -188,10 +188,10 @@ def test_due_work(monkeypatch):
 
 
 def test_only_one_process_fetches(tmp_path):
-    with upside._job_lock() as first:
-        with upside._job_lock() as second:
+    with upside.job_lock() as first:
+        with upside.job_lock() as second:
             assert first is True and second is False
-    with upside._job_lock() as again:
+    with upside.job_lock() as again:
         assert again is True                                  # released after use
 
 
@@ -200,7 +200,7 @@ def test_a_dead_process_lock_is_taken_over(tmp_path):
     lock.write_text("12345")
     old = time.time() - upside.LOCK_STALE_S - 10
     os.utime(lock, (old, old))
-    with upside._job_lock() as mine:
+    with upside.job_lock() as mine:
         assert mine is True
 
 
